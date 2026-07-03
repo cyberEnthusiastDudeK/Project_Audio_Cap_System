@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  # ── PostgreSQL 15 ─────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: acms_postgres
+    environment:
+      POSTGRES_DB: acms
+      POSTGRES_USER: acms
+      POSTGRES_PASSWORD: acms_local_password
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./prisma/migrations/0001_initial/migration.sql:/docker-entrypoint-initdb.d/01_init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acms -d acms"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── Whisper Service ───────────────────────────────────────────
+  whisper:
+    build:
+      context: ./whisper-service
+      dockerfile: Dockerfile
+    container_name: acms_whisper
+    environment:
+      DATABASE_URL: postgresql://acms:acms_local_password@postgres:5432/acms
+      NEXT_APP_URL: http://web:3000
+      WHISPER_WEBHOOK_SECRET: ${WHISPER_WEBHOOK_SECRET}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-base}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-acms-audio}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '8000:8000'
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ── Next.js Web App ───────────────────────────────────────────
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile.web
+    container_name: acms_web
+    environment:
+      DATABASE_URL: postgresql://acms:acms_local_password@postgres:5432/acms
+      DIRECT_URL: postgresql://acms:acms_local_password@postgres:5432/acms
+      WHISPER_SERVICE_URL: http://whisper:8000
+      WHISPER_WEBHOOK_SECRET: ${WHISPER_WEBHOOK_SECRET}
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY}
+      SUPABASE_STORAGE_BUCKET: ${SUPABASE_STORAGE_BUCKET:-acms-audio}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      NEXTAUTH_URL: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+
+volumes:
+  postgres_data:
